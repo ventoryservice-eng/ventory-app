@@ -8,6 +8,6 @@
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index?__vercel_path=$1" },
-    { "source": "/((?!api(?:/|$)).*)", "destination": "/index.html" }
+    { "source": "/((?!api(?:/|$)|googleee7fd1f8cdebeb92\\.html$).*)", "destination": "/index.html" }
   ]
 }
