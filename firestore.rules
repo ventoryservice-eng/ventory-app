@@ -1,0 +1,210 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidBusinessModel(val) {
+      return val is string && val in [
+        'ecommerce',
+        'dropshipping',
+        'amazon_reseller',
+        'affiliate_marketing',
+        'saas'
+      ];
+    }
+
+    function isValidPlan(val) {
+      return val is string && val in ['starter', 'basic', 'premium'];
+    }
+
+    function isValidBillingStatus(val) {
+      return val is string && val in ['trial_free', 'card_verified'];
+    }
+
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'email',
+        'displayName',
+        'workspaceName',
+        'businessModel',
+        'niche',
+        'planId',
+        'onboardingComplete',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'email',
+        'displayName',
+        'workspaceName',
+        'businessModel',
+        'niche',
+        'planId',
+        'selectedProductId',
+        'shopifyDomain',
+        'onboardingComplete',
+        'trialStartedAt',
+        'billingStatus',
+        'cardBrand',
+        'cardLast4',
+        'cardVerifiedAt',
+        'acceptedTermsAt',
+        'paddleTransactionId',
+        'paddleSubscriptionId',
+        'paddleCustomerId',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.uid == request.auth.uid
+      && data.uid == userId
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+      && data.workspaceName is string && data.workspaceName.size() >= 1 && data.workspaceName.size() <= 100
+      && isValidBusinessModel(data.businessModel)
+      && data.niche is string && data.niche.size() >= 1 && data.niche.size() <= 120
+      && isValidPlan(data.planId)
+      && data.onboardingComplete is bool
+      && (!('selectedProductId' in data) || (data.selectedProductId is string && data.selectedProductId.size() <= 80))
+      && (!('shopifyDomain' in data) || (data.shopifyDomain is string && data.shopifyDomain.size() <= 120))
+      && (!('trialStartedAt' in data) || (data.trialStartedAt is string && data.trialStartedAt.size() <= 64))
+      && (!('billingStatus' in data) || isValidBillingStatus(data.billingStatus))
+      && (!('cardBrand' in data) || (data.cardBrand is string && data.cardBrand.size() >= 1 && data.cardBrand.size() <= 32))
+      && (!('cardLast4' in data) || (data.cardLast4 is string && data.cardLast4.size() == 4 && data.cardLast4.matches('^[0-9]{4}$')))
+      && (!('cardVerifiedAt' in data) || (data.cardVerifiedAt is string && data.cardVerifiedAt.size() <= 64))
+      && (!('acceptedTermsAt' in data) || (data.acceptedTermsAt is string && data.acceptedTermsAt.size() <= 64))
+      && (!('paddleTransactionId' in data) || (data.paddleTransactionId is string && data.paddleTransactionId.size() <= 80 && data.paddleTransactionId.matches('^txn_[a-zA-Z0-9]+$')))
+      && (!('paddleSubscriptionId' in data) || (data.paddleSubscriptionId is string && data.paddleSubscriptionId.size() <= 80 && data.paddleSubscriptionId.matches('^sub_[a-zA-Z0-9]+$')))
+      && (!('paddleCustomerId' in data) || (data.paddleCustomerId is string && data.paddleCustomerId.size() <= 80 && data.paddleCustomerId.matches('^ctm_[a-zA-Z0-9]+$')))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedCalculation(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'productName',
+        'businessModel',
+        'retailPrice',
+        'unitCost',
+        'shippingCost',
+        'adCpa',
+        'monthlyUnits',
+        'netProfitPerUnit',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'productName',
+        'businessModel',
+        'retailPrice',
+        'unitCost',
+        'shippingCost',
+        'adCpa',
+        'monthlyUnits',
+        'netProfitPerUnit',
+        'createdAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == request.auth.uid
+      && data.ownerId == userId
+      && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 140
+      && isValidBusinessModel(data.businessModel)
+      && data.retailPrice is number && data.retailPrice >= 0 && data.retailPrice <= 1000000
+      && data.unitCost is number && data.unitCost >= 0 && data.unitCost <= 1000000
+      && data.shippingCost is number && data.shippingCost >= 0 && data.shippingCost <= 1000000
+      && data.adCpa is number && data.adCpa >= 0 && data.adCpa <= 1000000
+      && data.monthlyUnits is number && data.monthlyUnits >= 0 && data.monthlyUnits <= 10000000
+      && data.netProfitPerUnit is number && data.netProfitPerUnit >= -1000000 && data.netProfitPerUnit <= 1000000
+      && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'workspaceName',
+            'businessModel',
+            'niche',
+            'planId',
+            'selectedProductId',
+            'shopifyDomain',
+            'onboardingComplete',
+            'trialStartedAt',
+            'billingStatus',
+            'cardBrand',
+            'cardLast4',
+            'cardVerifiedAt',
+            'acceptedTermsAt',
+            'paddleTransactionId',
+            'paddleSubscriptionId',
+            'paddleCustomerId',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /savedCalculations/{calcId} {
+        allow get: if isValidId(userId) && isValidId(calcId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(calcId)
+          && isOwner(userId)
+          && isValidSavedCalculation(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(calcId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

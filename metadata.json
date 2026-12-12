@@ -1,0 +1,6 @@
+{
+  "name": "Meridian Pulse",
+  "description": "Real-time market analysis, AI-driven product trends, profit calculators, and Shopify sync across five digital business models.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

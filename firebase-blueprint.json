@@ -1,0 +1,220 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Protected user profile, selected business model, niche, subscription trial status, and synced Shopify domain.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the workspace owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Gmail / Google account email.",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name from Google account.",
+          "maxLength": 80
+        },
+        "workspaceName": {
+          "type": "string",
+          "description": "User-customized store or workspace title.",
+          "maxLength": 100
+        },
+        "businessModel": {
+          "type": "string",
+          "enum": [
+            "ecommerce",
+            "dropshipping",
+            "amazon_reseller",
+            "affiliate_marketing",
+            "saas"
+          ],
+          "description": "Selected digital business model."
+        },
+        "niche": {
+          "type": "string",
+          "description": "Selected target market niche.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "planId": {
+          "type": "string",
+          "enum": ["starter", "basic", "premium"],
+          "description": "Selected subscription trial plan."
+        },
+        "selectedProductId": {
+          "type": "string",
+          "description": "Last viewed trending product ID.",
+          "maxLength": 80
+        },
+        "shopifyDomain": {
+          "type": "string",
+          "description": "Connected Shopify store domain.",
+          "maxLength": 120
+        },
+        "onboardingComplete": {
+          "type": "boolean",
+          "description": "Whether the user completed the 3-day free trial activation step."
+        },
+        "trialStartedAt": {
+          "type": "string",
+          "description": "ISO timestamp when the 3-day free trial began.",
+          "maxLength": 64
+        },
+        "billingStatus": {
+          "type": "string",
+          "enum": ["trial_free", "card_verified"],
+          "description": "Whether the user is on the no-card free trial or has verified a payment card for plan features."
+        },
+        "cardBrand": {
+          "type": "string",
+          "description": "Non-sensitive payment card network label (e.g. Visa, Mastercard).",
+          "maxLength": 32
+        },
+        "cardLast4": {
+          "type": "string",
+          "description": "Last 4 digits of the verified card only (PAN/CVV are never stored).",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "cardVerifiedAt": {
+          "type": "string",
+          "description": "ISO timestamp when card billing verification completed.",
+          "maxLength": 64
+        },
+        "acceptedTermsAt": {
+          "type": "string",
+          "description": "ISO timestamp when the user accepted the Terms of Service, Privacy Policy, Refund Policy, Acceptable Use Policy, and Disclaimer.",
+          "maxLength": 64
+        },
+        "paddleTransactionId": {
+          "type": "string",
+          "description": "Verified Paddle Billing transaction ID.",
+          "maxLength": 80,
+          "pattern": "^txn_[a-zA-Z0-9]+$"
+        },
+        "paddleSubscriptionId": {
+          "type": "string",
+          "description": "Active Paddle Billing subscription ID.",
+          "maxLength": 80,
+          "pattern": "^sub_[a-zA-Z0-9]+$"
+        },
+        "paddleCustomerId": {
+          "type": "string",
+          "description": "Paddle Billing customer ID.",
+          "maxLength": 80,
+          "pattern": "^ctm_[a-zA-Z0-9]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "workspaceName",
+        "businessModel",
+        "niche",
+        "planId",
+        "onboardingComplete",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedCalculation": {
+      "title": "SavedCalculation",
+      "description": "Saved unit-economics profit calculation snapshot owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "productName": {
+          "type": "string",
+          "description": "Name of the analyzed product.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "businessModel": {
+          "type": "string",
+          "enum": [
+            "ecommerce",
+            "dropshipping",
+            "amazon_reseller",
+            "affiliate_marketing",
+            "saas"
+          ]
+        },
+        "retailPrice": {
+          "type": "number"
+        },
+        "unitCost": {
+          "type": "number"
+        },
+        "shippingCost": {
+          "type": "number"
+        },
+        "adCpa": {
+          "type": "number"
+        },
+        "monthlyUnits": {
+          "type": "number"
+        },
+        "netProfitPerUnit": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "productName",
+        "businessModel",
+        "retailPrice",
+        "unitCost",
+        "shippingCost",
+        "adCpa",
+        "monthlyUnits",
+        "netProfitPerUnit",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserWorkspace"
+      },
+      "description": "Private user workspace document storing account preferences, selected model/niche, trial plan, and Shopify connection domain."
+    },
+    "/users/{userId}/savedCalculations/{calcId}": {
+      "schema": {
+        "$ref": "#/entities/SavedCalculation"
+      },
+      "description": "Subcollection of unit-economics profit calculations saved by the authenticated user."
+    }
+  }
+}
