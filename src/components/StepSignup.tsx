@@ -1,9 +1,15 @@
-import React, { useState } from "react";
-import { signInWithPopup, type User } from "firebase/auth";
+import React, { useEffect, useState } from "react";
+import { signInWithPopup, signInWithRedirect, type User } from "firebase/auth";
 import { ArrowLeft, ArrowRight, ShieldCheck } from "lucide-react";
 import { getModelLabel } from "../data/marketData";
 import { auth, googleProvider } from "../firebase";
-import type { BusinessModelId } from "../types/market";
+import {
+  canUseRedirectAuth,
+  formatAuthErrorMessage,
+  savePendingGoogleAuth,
+  shouldFallbackToRedirect,
+} from "../services/authHelpers";
+import type { BusinessModelId, PlanId } from "../types/market";
 import { BrandMark } from "./BrandMark";
 import { SiteFooter } from "./SiteFooter";
 import type { LegalDocId } from "../data/legalDocs";
@@ -11,6 +17,8 @@ import type { LegalDocId } from "../data/legalDocs";
 interface StepSignupProps {
   businessModel: BusinessModelId;
   niche: string;
+  selectedPlan: PlanId;
+  initialError?: string;
   onBack: () => void;
   onGoogleAuthenticated: (
     user: User,
@@ -23,6 +31,8 @@ interface StepSignupProps {
 export const StepSignup: React.FC<StepSignupProps> = ({
   businessModel,
   niche,
+  selectedPlan,
+  initialError = "",
   onBack,
   onGoogleAuthenticated,
   onOpenLegal,
@@ -30,15 +40,34 @@ export const StepSignup: React.FC<StepSignupProps> = ({
   const [workspaceName, setWorkspaceName] = useState("");
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(initialError);
+
+  useEffect(() => {
+    if (initialError) {
+      setError(initialError);
+    }
+  }, [initialError]);
 
   const modelLabel = getModelLabel(businessModel);
+
+  const launchRedirectSignUp = async () => {
+    const acceptedAt = new Date().toISOString();
+    savePendingGoogleAuth({
+      mode: "signup",
+      businessModel,
+      niche,
+      workspaceName: workspaceName.trim() || undefined,
+      planId: selectedPlan,
+      acceptedTermsAt: acceptedAt,
+    });
+    await signInWithRedirect(auth, googleProvider);
+  };
 
   const handleGoogleSignUp = async () => {
     setError("");
     if (!acceptedTerms) {
       setError(
-        "Please review and accept the Terms of Service, Privacy Policy, Refund Policy, Acceptable Use Policy, and Market Information Disclaimer before signing up."
+        "Please check the agreement box above to accept the Terms of Service, Privacy Policy, Refund Policy, Acceptable Use Policy, and Disclaimer before signing up."
       );
       return;
     }
@@ -51,21 +80,16 @@ export const StepSignup: React.FC<StepSignupProps> = ({
         `${(user.displayName || user.email || "Founder").split(" ")[0].split("@")[0]}'s ${modelLabel} Desk`;
       await onGoogleAuthenticated(user, derivedWorkspace, new Date().toISOString());
     } catch (err: unknown) {
-      const code =
-        typeof err === "object" && err !== null && "code" in err
-          ? String((err as { code: string }).code)
-          : "";
-      if (code === "auth/popup-closed-by-user") {
-        setError("Google sign-in popup was closed before finishing. Please try again.");
-      } else if (code === "auth/popup-blocked") {
-        setError("Your browser blocked the Google sign-in popup. Please allow popups for this site and retry.");
-      } else {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Could not sign in with Google. Please try again."
-        );
+      if (shouldFallbackToRedirect(err)) {
+        try {
+          await launchRedirectSignUp();
+          return;
+        } catch (redirectErr: unknown) {
+          setError(formatAuthErrorMessage(redirectErr));
+          return;
+        }
       }
+      setError(formatAuthErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -260,9 +284,24 @@ export const StepSignup: React.FC<StepSignupProps> = ({
               {error && (
                 <div
                   role="alert"
-                  className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs font-medium text-red-700"
+                  className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs font-medium text-red-700 space-y-2"
                 >
-                  {error}
+                  <p>{error}</p>
+                  {acceptedTerms && canUseRedirectAuth() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoading(true);
+                        void launchRedirectSignUp().catch((e: unknown) => {
+                          setError(formatAuthErrorMessage(e));
+                          setLoading(false);
+                        });
+                      }}
+                      className="inline-block font-semibold text-[#4338CA] underline hover:text-[#3730A3] cursor-pointer"
+                    >
+                      Try full-page Google sign-in instead →
+                    </button>
+                  )}
                 </div>
               )}
 

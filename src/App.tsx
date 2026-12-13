@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from "react";
-import { onAuthStateChanged, signOut, type User } from "firebase/auth";
+import { useEffect, useRef, useState } from "react";
+import { getRedirectResult, onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { BrandMark } from "./components/BrandMark";
 import { Dashboard } from "./components/Dashboard";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -16,6 +16,7 @@ import { StepSignup } from "./components/StepSignup";
 import { StepSubscription } from "./components/StepSubscription";
 import type { LegalDocId } from "./data/legalDocs";
 import { auth } from "./firebase";
+import { consumePendingGoogleAuth, formatAuthErrorMessage } from "./services/authHelpers";
 import {
   createOrUpdateUserWorkspace,
   loadUserWorkspace,
@@ -82,8 +83,10 @@ function AppContent() {
   const [selectedProductId, setSelectedProductId] = useState<string>("spray-bottle");
   const [shopifyDomain, setShopifyDomain] = useState<string>("");
   const [trialStartedAt, setTrialStartedAt] = useState<string>("");
+  const [authError, setAuthError] = useState<string>("");
   const [legalOpen, setLegalOpen] = useState(false);
   const [activeLegalDoc, setActiveLegalDoc] = useState<LegalDocId>("terms");
+  const authFlowLockRef = useRef(false);
 
   const publicRoute = getPublicRouteFromPath(pathname);
 
@@ -117,45 +120,172 @@ function AppContent() {
     setLegalOpen(true);
   };
 
-  // Restore signed-in session automatically when user reopens the web app
+  // Restore signed-in session automatically (and complete any redirect sign-in on mobile)
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        try {
-          const workspace = await loadUserWorkspace(user.uid);
-          if (workspace) {
-            setSelectedModel(workspace.businessModel);
-            setSelectedNiche(workspace.niche);
-            setWorkspaceName(workspace.workspaceName);
-            setSelectedPlan(workspace.planId);
-            setBillingStatus(workspace.billingStatus ?? "trial_free");
-            setCardBrand(workspace.cardBrand ?? "");
-            setCardLast4(workspace.cardLast4 ?? "");
-            setCardVerifiedAt(workspace.cardVerifiedAt ?? "");
-            setPaddleTransactionId(workspace.paddleTransactionId ?? "");
-            setPaddleSubscriptionId(workspace.paddleSubscriptionId ?? "");
-            setPaddleCustomerId(workspace.paddleCustomerId ?? "");
-            if (workspace.selectedProductId) {
-              setSelectedProductId(workspace.selectedProductId);
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    const initAuth = async () => {
+      try {
+        const redirectRes = await getRedirectResult(auth);
+        if (active && redirectRes?.user) {
+          authFlowLockRef.current = true;
+          const pending = consumePendingGoogleAuth();
+          const user = redirectRes.user;
+          try {
+            if (pending?.mode === "signup") {
+              const model = pending.businessModel ?? "dropshipping";
+              const niche = pending.niche || "Home & Kitchen Essentials";
+              const wsName =
+                pending.workspaceName ||
+                `${(user.displayName || user.email || "Founder").split(" ")[0].split("@")[0]}'s Ventory Desk`;
+              const acceptedTermsAt = pending.acceptedTermsAt || new Date().toISOString();
+              const existing = await loadUserWorkspace(user.uid);
+              if (existing && existing.onboardingComplete) {
+                setSelectedModel(model);
+                setSelectedNiche(niche);
+                setWorkspaceName(wsName || existing.workspaceName);
+                setSelectedPlan(existing.planId);
+                setBillingStatus(existing.billingStatus ?? "trial_free");
+                setCardBrand(existing.cardBrand ?? "");
+                setCardLast4(existing.cardLast4 ?? "");
+                setCardVerifiedAt(existing.cardVerifiedAt ?? "");
+                setPaddleTransactionId(existing.paddleTransactionId ?? "");
+                setPaddleSubscriptionId(existing.paddleSubscriptionId ?? "");
+                setPaddleCustomerId(existing.paddleCustomerId ?? "");
+                setTrialStartedAt(existing.trialStartedAt || new Date().toISOString());
+                await patchUserWorkspace(user.uid, {
+                  businessModel: model,
+                  niche,
+                  acceptedTermsAt,
+                });
+                setFirebaseUser(user);
+                setStep("subscription");
+              } else {
+                const plan = pending.planId ?? "basic";
+                await createOrUpdateUserWorkspace({
+                  uid: user.uid,
+                  email: user.email || "user@gmail.com",
+                  displayName: user.displayName || "Founder",
+                  workspaceName: wsName,
+                  businessModel: model,
+                  niche,
+                  planId: plan,
+                  billingStatus: "trial_free",
+                  acceptedTermsAt,
+                  onboardingComplete: false,
+                });
+                setFirebaseUser(user);
+                setSelectedModel(model);
+                setSelectedNiche(niche);
+                setSelectedPlan(plan);
+                setWorkspaceName(wsName);
+                setBillingStatus("trial_free");
+                setStep("subscription");
+              }
+            } else {
+              const existing = await loadUserWorkspace(user.uid);
+              setFirebaseUser(user);
+              if (existing) {
+                setSelectedModel(existing.businessModel);
+                setSelectedNiche(existing.niche);
+                setWorkspaceName(existing.workspaceName);
+                setSelectedPlan(existing.planId);
+                setBillingStatus(existing.billingStatus ?? "trial_free");
+                setCardBrand(existing.cardBrand ?? "");
+                setCardLast4(existing.cardLast4 ?? "");
+                setCardVerifiedAt(existing.cardVerifiedAt ?? "");
+                setPaddleTransactionId(existing.paddleTransactionId ?? "");
+                setPaddleSubscriptionId(existing.paddleSubscriptionId ?? "");
+                setPaddleCustomerId(existing.paddleCustomerId ?? "");
+                setSelectedProductId(existing.selectedProductId || "spray-bottle");
+                setShopifyDomain(existing.shopifyDomain || "");
+                setTrialStartedAt(existing.trialStartedAt || new Date().toISOString());
+                setStep(existing.onboardingComplete ? "dashboard" : "subscription");
+              } else {
+                const model = pending?.businessModel ?? "dropshipping";
+                const niche = pending?.niche || "Home & Kitchen Essentials";
+                const plan = pending?.planId ?? "basic";
+                const wsName = `${(user.displayName || "Founder").split(" ")[0]}'s Ventory Desk`;
+                await createOrUpdateUserWorkspace({
+                  uid: user.uid,
+                  email: user.email || "user@gmail.com",
+                  displayName: user.displayName || "Founder",
+                  workspaceName: wsName,
+                  businessModel: model,
+                  niche,
+                  planId: plan,
+                  billingStatus: "trial_free",
+                  onboardingComplete: false,
+                });
+                setSelectedModel(model);
+                setSelectedNiche(niche);
+                setSelectedPlan(plan);
+                setWorkspaceName(wsName);
+                setBillingStatus("trial_free");
+                setStep("subscription");
+              }
             }
-            if (workspace.shopifyDomain) {
-              setShopifyDomain(workspace.shopifyDomain);
-            }
-            if (workspace.trialStartedAt) {
-              setTrialStartedAt(workspace.trialStartedAt);
-            }
-            if (workspace.onboardingComplete) {
-              setStep("dashboard");
-            }
+          } finally {
+            authFlowLockRef.current = false;
           }
-        } catch (err) {
-          console.error("Failed to load workspace on boot:", err);
+        }
+      } catch (err) {
+        consumePendingGoogleAuth();
+        if (active) {
+          setAuthError(formatAuthErrorMessage(err));
         }
       }
-      setAuthReady(true);
-    });
-    return () => unsubscribe();
+
+      if (!active) return;
+
+      unsubscribe = onAuthStateChanged(auth, async (user) => {
+        if (!active) return;
+        setFirebaseUser(user);
+        if (user && !authFlowLockRef.current) {
+          try {
+            const workspace = await loadUserWorkspace(user.uid);
+            if (!active || authFlowLockRef.current) return;
+            if (workspace) {
+              setSelectedModel(workspace.businessModel);
+              setSelectedNiche(workspace.niche);
+              setWorkspaceName(workspace.workspaceName);
+              setSelectedPlan(workspace.planId);
+              setBillingStatus(workspace.billingStatus ?? "trial_free");
+              setCardBrand(workspace.cardBrand ?? "");
+              setCardLast4(workspace.cardLast4 ?? "");
+              setCardVerifiedAt(workspace.cardVerifiedAt ?? "");
+              setPaddleTransactionId(workspace.paddleTransactionId ?? "");
+              setPaddleSubscriptionId(workspace.paddleSubscriptionId ?? "");
+              setPaddleCustomerId(workspace.paddleCustomerId ?? "");
+              if (workspace.selectedProductId) {
+                setSelectedProductId(workspace.selectedProductId);
+              }
+              if (workspace.shopifyDomain) {
+                setShopifyDomain(workspace.shopifyDomain);
+              }
+              if (workspace.trialStartedAt) {
+                setTrialStartedAt(workspace.trialStartedAt);
+              }
+              if (workspace.onboardingComplete) {
+                setStep("dashboard");
+              }
+            }
+          } catch (err) {
+            console.error("Failed to load workspace on boot:", err);
+          }
+        }
+        if (active) {
+          setAuthReady(true);
+        }
+      });
+    };
+
+    void initAuth();
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   const handleSelectModel = (modelId: BusinessModelId) => {
@@ -188,74 +318,34 @@ function AppContent() {
     wsName: string,
     acceptedTermsAt: string
   ) => {
-    const model = selectedModel ?? "dropshipping";
-    const niche = selectedNiche || "Home & Kitchen Essentials";
-    const existing = await loadUserWorkspace(user.uid);
-
-    if (existing && existing.onboardingComplete) {
-      setSelectedModel(model);
-      setSelectedNiche(niche);
-      setWorkspaceName(wsName || existing.workspaceName);
-      setSelectedPlan(existing.planId);
-      setBillingStatus(existing.billingStatus ?? "trial_free");
-      setCardBrand(existing.cardBrand ?? "");
-      setCardLast4(existing.cardLast4 ?? "");
-      setCardVerifiedAt(existing.cardVerifiedAt ?? "");
-      setPaddleTransactionId(existing.paddleTransactionId ?? "");
-      setPaddleSubscriptionId(existing.paddleSubscriptionId ?? "");
-      setPaddleCustomerId(existing.paddleCustomerId ?? "");
-      setTrialStartedAt(existing.trialStartedAt || new Date().toISOString());
-      await patchUserWorkspace(user.uid, {
-        businessModel: model,
-        niche,
-        acceptedTermsAt,
-      });
-      setStep("subscription");
-      return;
-    }
-
-    await createOrUpdateUserWorkspace({
-      uid: user.uid,
-      email: user.email || "user@gmail.com",
-      displayName: user.displayName || "Founder",
-      workspaceName: wsName,
-      businessModel: model,
-      niche,
-      planId: selectedPlan,
-      billingStatus: "trial_free",
-      acceptedTermsAt,
-      onboardingComplete: false,
-    });
-
-    setFirebaseUser(user);
-    setWorkspaceName(wsName);
-    setBillingStatus("trial_free");
-    setStep("subscription");
-  };
-
-  const handleExistingUserSignIn = async (user: User) => {
-    setFirebaseUser(user);
-    const existing = await loadUserWorkspace(user.uid);
-    if (existing) {
-      setSelectedModel(existing.businessModel);
-      setSelectedNiche(existing.niche);
-      setWorkspaceName(existing.workspaceName);
-      setSelectedPlan(existing.planId);
-      setBillingStatus(existing.billingStatus ?? "trial_free");
-      setCardBrand(existing.cardBrand ?? "");
-      setCardLast4(existing.cardLast4 ?? "");
-      setCardVerifiedAt(existing.cardVerifiedAt ?? "");
-      setPaddleTransactionId(existing.paddleTransactionId ?? "");
-      setPaddleSubscriptionId(existing.paddleSubscriptionId ?? "");
-      setPaddleCustomerId(existing.paddleCustomerId ?? "");
-      setSelectedProductId(existing.selectedProductId || "spray-bottle");
-      setShopifyDomain(existing.shopifyDomain || "");
-      setTrialStartedAt(existing.trialStartedAt || new Date().toISOString());
-      setStep(existing.onboardingComplete ? "dashboard" : "subscription");
-    } else {
+    authFlowLockRef.current = true;
+    try {
       const model = selectedModel ?? "dropshipping";
       const niche = selectedNiche || "Home & Kitchen Essentials";
-      const wsName = `${(user.displayName || "Founder").split(" ")[0]}'s Ventory Desk`;
+      const existing = await loadUserWorkspace(user.uid);
+
+      if (existing && existing.onboardingComplete) {
+        setSelectedModel(model);
+        setSelectedNiche(niche);
+        setWorkspaceName(wsName || existing.workspaceName);
+        setSelectedPlan(existing.planId);
+        setBillingStatus(existing.billingStatus ?? "trial_free");
+        setCardBrand(existing.cardBrand ?? "");
+        setCardLast4(existing.cardLast4 ?? "");
+        setCardVerifiedAt(existing.cardVerifiedAt ?? "");
+        setPaddleTransactionId(existing.paddleTransactionId ?? "");
+        setPaddleSubscriptionId(existing.paddleSubscriptionId ?? "");
+        setPaddleCustomerId(existing.paddleCustomerId ?? "");
+        setTrialStartedAt(existing.trialStartedAt || new Date().toISOString());
+        await patchUserWorkspace(user.uid, {
+          businessModel: model,
+          niche,
+          acceptedTermsAt,
+        });
+        setStep("subscription");
+        return;
+      }
+
       await createOrUpdateUserWorkspace({
         uid: user.uid,
         email: user.email || "user@gmail.com",
@@ -263,15 +353,65 @@ function AppContent() {
         workspaceName: wsName,
         businessModel: model,
         niche,
-        planId: "basic",
+        planId: selectedPlan,
         billingStatus: "trial_free",
+        acceptedTermsAt,
         onboardingComplete: false,
       });
-      setSelectedModel(model);
-      setSelectedNiche(niche);
+
+      setFirebaseUser(user);
       setWorkspaceName(wsName);
       setBillingStatus("trial_free");
       setStep("subscription");
+    } finally {
+      authFlowLockRef.current = false;
+    }
+  };
+
+  const handleExistingUserSignIn = async (user: User) => {
+    authFlowLockRef.current = true;
+    try {
+      setFirebaseUser(user);
+      const existing = await loadUserWorkspace(user.uid);
+      if (existing) {
+        setSelectedModel(existing.businessModel);
+        setSelectedNiche(existing.niche);
+        setWorkspaceName(existing.workspaceName);
+        setSelectedPlan(existing.planId);
+        setBillingStatus(existing.billingStatus ?? "trial_free");
+        setCardBrand(existing.cardBrand ?? "");
+        setCardLast4(existing.cardLast4 ?? "");
+        setCardVerifiedAt(existing.cardVerifiedAt ?? "");
+        setPaddleTransactionId(existing.paddleTransactionId ?? "");
+        setPaddleSubscriptionId(existing.paddleSubscriptionId ?? "");
+        setPaddleCustomerId(existing.paddleCustomerId ?? "");
+        setSelectedProductId(existing.selectedProductId || "spray-bottle");
+        setShopifyDomain(existing.shopifyDomain || "");
+        setTrialStartedAt(existing.trialStartedAt || new Date().toISOString());
+        setStep(existing.onboardingComplete ? "dashboard" : "subscription");
+      } else {
+        const model = selectedModel ?? "dropshipping";
+        const niche = selectedNiche || "Home & Kitchen Essentials";
+        const wsName = `${(user.displayName || "Founder").split(" ")[0]}'s Ventory Desk`;
+        await createOrUpdateUserWorkspace({
+          uid: user.uid,
+          email: user.email || "user@gmail.com",
+          displayName: user.displayName || "Founder",
+          workspaceName: wsName,
+          businessModel: model,
+          niche,
+          planId: "basic",
+          billingStatus: "trial_free",
+          onboardingComplete: false,
+        });
+        setSelectedModel(model);
+        setSelectedNiche(niche);
+        setWorkspaceName(wsName);
+        setBillingStatus("trial_free");
+        setStep("subscription");
+      }
+    } finally {
+      authFlowLockRef.current = false;
     }
   };
 
@@ -442,6 +582,7 @@ function AppContent() {
           selectedModel={selectedModel}
           selectedNiche={selectedNiche}
           selectedPlan={selectedPlan}
+          initialSignInError={authError}
           onSelectModel={handleSelectModel}
           onSelectPlan={setSelectedPlan}
           onSelectNicheAndProceed={handleSelectNicheAndProceed}
@@ -457,6 +598,8 @@ function AppContent() {
         <StepSignup
           businessModel={selectedModel}
           niche={selectedNiche}
+          selectedPlan={selectedPlan}
+          initialError={authError}
           onBack={() => setStep("business_niche")}
           onGoogleAuthenticated={handleGoogleAuthenticated}
           onOpenLegal={openLegal}

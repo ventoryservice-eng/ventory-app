@@ -1,8 +1,14 @@
-import React, { useState } from "react";
-import { signInWithPopup, type User } from "firebase/auth";
+import React, { useEffect, useState } from "react";
+import { signInWithPopup, signInWithRedirect, type User } from "firebase/auth";
 import { ArrowRight, Check, Search } from "lucide-react";
 import { BUSINESS_MODELS, SUBSCRIPTION_PLANS } from "../data/marketData";
 import { auth, googleProvider } from "../firebase";
+import {
+  canUseRedirectAuth,
+  formatAuthErrorMessage,
+  savePendingGoogleAuth,
+  shouldFallbackToRedirect,
+} from "../services/authHelpers";
 import type { BusinessModelId, PlanId } from "../types/market";
 import { BrandMark } from "./BrandMark";
 import { SiteFooter } from "./SiteFooter";
@@ -12,6 +18,7 @@ interface StepBusinessAndNicheProps {
   selectedModel: BusinessModelId | null;
   selectedNiche: string;
   selectedPlan: PlanId;
+  initialSignInError?: string;
   onSelectModel: (modelId: BusinessModelId) => void;
   onSelectPlan: (planId: PlanId) => void;
   onSelectNicheAndProceed: (modelId: BusinessModelId, niche: string) => void;
@@ -24,6 +31,7 @@ export const StepBusinessAndNiche: React.FC<StepBusinessAndNicheProps> = ({
   selectedModel,
   selectedNiche,
   selectedPlan,
+  initialSignInError = "",
   onSelectModel,
   onSelectPlan,
   onSelectNicheAndProceed,
@@ -33,13 +41,29 @@ export const StepBusinessAndNiche: React.FC<StepBusinessAndNicheProps> = ({
 }) => {
   const [customNiche, setCustomNiche] = useState("");
   const [signingIn, setSigningIn] = useState(false);
-  const [signInError, setSignInError] = useState("");
+  const [signInError, setSignInError] = useState(initialSignInError);
   const activeModel = BUSINESS_MODELS.find((m) => m.id === selectedModel) ?? null;
+
+  useEffect(() => {
+    if (initialSignInError) {
+      setSignInError(initialSignInError);
+    }
+  }, [initialSignInError]);
 
   const handleCustomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedModel || !customNiche.trim()) return;
     onSelectNicheAndProceed(selectedModel, customNiche.trim());
+  };
+
+  const launchRedirectLogin = async () => {
+    savePendingGoogleAuth({
+      mode: "login",
+      businessModel: selectedModel ?? undefined,
+      niche: selectedNiche || undefined,
+      planId: selectedPlan,
+    });
+    await signInWithRedirect(auth, googleProvider);
   };
 
   const handleGoogleLogin = async () => {
@@ -49,15 +73,16 @@ export const StepBusinessAndNiche: React.FC<StepBusinessAndNicheProps> = ({
       const result = await signInWithPopup(auth, googleProvider);
       await onExistingUserSignIn(result.user);
     } catch (err: unknown) {
-      const code =
-        typeof err === "object" && err !== null && "code" in err
-          ? String((err as { code: string }).code)
-          : "";
-      if (code !== "auth/popup-closed-by-user") {
-        setSignInError(
-          err instanceof Error ? err.message : "Could not sign in with Google."
-        );
+      if (shouldFallbackToRedirect(err)) {
+        try {
+          await launchRedirectLogin();
+          return;
+        } catch (redirectErr: unknown) {
+          setSignInError(formatAuthErrorMessage(redirectErr));
+          return;
+        }
       }
+      setSignInError(formatAuthErrorMessage(err));
     } finally {
       setSigningIn(false);
     }
@@ -144,9 +169,24 @@ export const StepBusinessAndNiche: React.FC<StepBusinessAndNicheProps> = ({
         {signInError && (
           <div
             role="alert"
-            className="mb-6 p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs font-medium text-red-700"
+            className="mb-6 p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs font-medium text-red-700 space-y-2"
           >
-            {signInError}
+            <p>{signInError}</p>
+            {canUseRedirectAuth() && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSigningIn(true);
+                  void launchRedirectLogin().catch((e: unknown) => {
+                    setSignInError(formatAuthErrorMessage(e));
+                    setSigningIn(false);
+                  });
+                }}
+                className="inline-block font-semibold text-[#4338CA] underline hover:text-[#3730A3] cursor-pointer"
+              >
+                Try full-page Google sign-in instead →
+              </button>
+            )}
           </div>
         )}
 
