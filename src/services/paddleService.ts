@@ -12,6 +12,11 @@ export const PADDLE_PRICE_IDS: Record<PlanId, string> = {
 
 interface PaddleEventPayload {
   name?: string;
+  type?: string;
+  code?: string;
+  detail?: string;
+  documentation_url?: string;
+  errors?: Array<{ field?: string; message?: string }>;
   data?: {
     transaction_id?: string;
     subscription_id?: string;
@@ -68,24 +73,48 @@ let paddleInitialized = false;
 let activeHandlers: PaddleCheckoutHandlers | null = null;
 
 function formatPaddleError(event: PaddleEventPayload): string {
-  const detail =
+  const code = (event.code || event.error?.code || event.data?.error?.code || "").trim();
+  const detail = (
+    event.detail ||
     event.error?.detail ||
     event.error?.message ||
     event.data?.error?.detail ||
     event.data?.error?.message ||
-    "";
-  const lower = detail.toLowerCase();
-  if (
-    lower.includes("domain") ||
-    lower.includes("approved") ||
-    lower.includes("origin") ||
-    lower.includes("checkout_not_enabled")
-  ) {
-    return "Paddle live checkout is waiting for your domain approval to finish on Paddle's side. Meanwhile, you can use the 3-Day Free Trial (No Card Required) right below.";
+    ""
+  ).trim();
+  const fieldErrs = Array.isArray(event.errors)
+    ? event.errors
+        .map((e) => [e.field, e.message].filter(Boolean).join(": "))
+        .filter(Boolean)
+        .join("; ")
+    : "";
+
+  const host = typeof window !== "undefined" ? window.location.hostname : "";
+  const isAiStudioPreview = host.endsWith(".run.app");
+  const combined = `${code} ${detail} ${fieldErrs}`.toLowerCase();
+
+  if (isAiStudioPreview) {
+    return `You are viewing the AI Studio preview (${host}). Live Paddle checkout only works on your approved Vercel domain — please open https://ventory-app-vert.vercel.app/ to test checkout.${code ? ` (Paddle: ${code})` : ""}`;
   }
+
+  if (combined.includes("default_checkout_url")) {
+    return `Paddle Default Payment Link is missing or invalid in Paddle → Checkout → Checkout settings. Set it to https://ventory-app-vert.vercel.app (${code || "default_checkout_url"}).`;
+  }
+
+  if (
+    combined.includes("domain") ||
+    combined.includes("approved") ||
+    combined.includes("origin") ||
+    combined.includes("checkout_not_enabled") ||
+    combined.includes("website")
+  ) {
+    return `Paddle live checkout is not active for "${host}" yet (make sure Website Approval status is Approved, not Pending, in Paddle → Checkout → Website approval).${code ? ` (${code})` : ""}`;
+  }
+
+  const summary = [code ? `[${code}]` : "", detail, fieldErrs].filter(Boolean).join(" ");
   return (
-    detail ||
-    "Paddle checkout could not open right now. If domain approval is still in review, please use the 3-Day Free Trial (No Card Required) below."
+    summary ||
+    "Paddle checkout could not open right now. Make sure you are on https://ventory-app-vert.vercel.app/ and that Paddle Website Approval & account verification are marked Approved (not Pending)."
   );
 }
 
